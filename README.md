@@ -33,7 +33,7 @@ In India (and many other countries), every bank transaction — whether you swip
 
 |                  Dashboard                  |                  Analytics                  |                    Notifications                    |
 |:-------------------------------------------:|:-------------------------------------------:|:---------------------------------------------------:|
-| ![Dashboard](docs/screenshot_dashboard.png) | ![Analytics](docs/screenshot_analytics.png) | ![Notifications](docs/screenshot_notifications.png) |
+| ![Dashboard](https://github.com/user-attachments/assets/7ce7ff33-5536-4293-8f26-bd0e85373826) | ![Analytics](https://github.com/user-attachments/assets/8fd42b41-d9b6-4c48-8840-40ce885b1162) | ![Notifications](https://github.com/user-attachments/assets/418d9ad2-306d-45b8-9094-c8abc8cc99a7) |
 
 ---
 
