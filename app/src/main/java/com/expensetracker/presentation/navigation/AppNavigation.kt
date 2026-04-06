@@ -1,104 +1,170 @@
 package com.expensetracker.presentation.navigation
 
-import androidx.compose.animation.AnimatedVisibility
+import android.app.Activity
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.*
-import com.expensetracker.R
-import com.expensetracker.presentation.analytics.AnalyticsScreen
-import com.expensetracker.presentation.dashboard.DashboardScreen
-import com.expensetracker.presentation.notifications.NotificationsScreen
-import com.expensetracker.presentation.notifications.NotificationsViewModel
-
-sealed class Screen(val route: String, val label: String, val iconRes: Int) {
-    object Dashboard : Screen("dashboard", "Dashboard", R.drawable.ic_dashboard)
-    object Analytics : Screen("analytics", "Analytics", R.drawable.ic_analytics)
-    object Notifications : Screen("notifications", "Notifications", R.drawable.ic_notifications)
-}
-
-val bottomNavItems = listOf(Screen.Dashboard, Screen.Analytics, Screen.Notifications)
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.expensetracker.core.security.BiometricAuthResult
+import com.expensetracker.core.security.LocalBiometricLauncher
+import com.expensetracker.presentation.auth.screen.ForgotPasswordScreen
+import com.expensetracker.presentation.auth.screen.LoginScreen
+import com.expensetracker.presentation.auth.screen.RegisterScreen
+import com.expensetracker.presentation.auth.viewmodel.AuthViewModel
+import com.expensetracker.presentation.splash.screen.SplashScreen
+import com.expensetracker.presentation.splash.viewmodel.SplashRoute
+import com.expensetracker.presentation.splash.viewmodel.SplashViewModel
 
 @Composable
-fun AppNavigation(startRoute: String = Screen.Dashboard.route) {
+fun AppNavigation() {
     val navController = rememberNavController()
-    val notificationsViewModel: NotificationsViewModel = hiltViewModel()
-    val pendingCount by notificationsViewModel.pendingCount.collectAsState()
+    val authViewModel = hiltViewModel<AuthViewModel>()
+    val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
-            ) {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
+    NavHost(
+        navController = navController,
+        startDestination = Screen.Splash.route,
+        enterTransition = {
+            slideIntoContainer(
+                AnimatedContentTransitionScope.SlideDirection.Left,
+                animationSpec = tween(300)
+            ) + fadeIn(animationSpec = tween(300))
+        },
+        exitTransition = {
+            slideOutOfContainer(
+                AnimatedContentTransitionScope.SlideDirection.Left,
+                animationSpec = tween(300)
+            ) + fadeOut(animationSpec = tween(300))
+        }
+    ) {
+        composable(Screen.Splash.route) {
+            val splashViewModel = hiltViewModel<SplashViewModel>()
+            val route by splashViewModel.route.collectAsState()
 
-                bottomNavItems.forEach { screen ->
-                    val selected = currentDestination?.hierarchy?.any { it.route == screen.route } == true
-                    NavigationBarItem(
-                        icon = {
-                            Box {
-                                Icon(
-                                    imageVector = ImageVector.vectorResource(screen.iconRes),
-                                    contentDescription = screen.label,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                if (screen is Screen.Notifications && pendingCount > 0) {
-                                    Badge(
-                                        modifier = Modifier.align(Alignment.TopEnd),
-                                        containerColor = MaterialTheme.colorScheme.error
-                                    ) {
-                                        Text(
-                                            text = if (pendingCount > 99) "99+" else pendingCount.toString(),
-                                            fontSize = 9.sp
-                                        )
-                                    }
+            val biometricLauncher = LocalBiometricLauncher.current
+            val context = LocalContext.current
+
+            SplashScreen()
+
+            when (route) {
+                SplashRoute.Loading -> {
+                }
+
+                SplashRoute.GoToLogin -> {
+                    LaunchedEffect(Unit) {
+                        navController.navigate(Screen.Login.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
+                        }
+                    }
+                }
+
+                SplashRoute.GoToHome -> {
+                    LaunchedEffect(Unit) {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
+                        }
+                    }
+                }
+                SplashRoute.RequireBiometric -> {
+                    LaunchedEffect(Unit) {
+                        biometricLauncher?.launchBiometric { result ->
+                            when (result) {
+                                is BiometricAuthResult.Success -> {
+                                    splashViewModel.onBiometricSuccess()
+                                }
+
+                                is BiometricAuthResult.NotAvailable -> {
+                                    splashViewModel.onBiometricSuccess()
+                                }
+
+                                is BiometricAuthResult.Error -> {
+                                    splashViewModel.onBiometricFailure()
+                                }
+
+                                is BiometricAuthResult.Failed -> {
                                 }
                             }
-                        },
-                        label = { Text(screen.label) },
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(screen.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                    )
+                        }
+                    }
+                }
+
+                SplashRoute.CloseApp -> {
+                    LaunchedEffect(Unit) {
+                        (context as? Activity)?.finish()
+                    }
                 }
             }
         }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = startRoute,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(Screen.Dashboard.route) { DashboardScreen() }
-            composable(Screen.Analytics.route) { AnalyticsScreen() }
-            composable(Screen.Notifications.route) { NotificationsScreen() }
+
+        composable(Screen.Login.route) {
+            val vm = hiltViewModel<AuthViewModel>()
+            val state by vm.uiState.collectAsState()
+
+            LaunchedEffect(state.user) {
+                if (state.user != null) {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Login.route) { inclusive = true }
+                    }
+                }
+            }
+
+            LoginScreen(
+                uiState = state,
+                onLogin = { email, pw -> vm.signInWithEmail(email, pw) },
+                onNavigateToRegister = { navController.navigate(Screen.Register.route) },
+                onNavigateToForgotPassword = { navController.navigate(Screen.ForgotPassword.route) },
+            )
+        }
+
+        composable(Screen.Register.route) {
+            val vm = hiltViewModel<AuthViewModel>()
+            val state by vm.uiState.collectAsState()
+
+            LaunchedEffect(state.user) {
+                if (state.user != null) {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Register.route) { inclusive = true }
+                    }
+                }
+            }
+
+            RegisterScreen(
+                uiState = state,
+                onRegister = { name, email, pw -> vm.signUpWithEmail(email, pw, name) },
+                onNavigateToLogin = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.ForgotPassword.route) {
+            val vm = hiltViewModel<AuthViewModel>()
+            val state by vm.uiState.collectAsState()
+
+            ForgotPasswordScreen(
+                uiState = state,
+                onSendReset = { email -> vm.sendPasswordReset(email) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.Home.route) {
+            MainAppScaffold()
+        }
+    }
+
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn == false) {
+            navController.navigate(Screen.Login.route) {
+                popUpTo(0) { inclusive = true }
+            }
         }
     }
 }

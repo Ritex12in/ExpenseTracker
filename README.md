@@ -1,452 +1,186 @@
+# SpendSense — Smart Expense Tracker
 
-# ExpenseTracker
-
-### A Smart, SMS-Aware Personal Finance Tracker for Android
-
-*Tracks your money automatically by reading bank SMS — no manual entry required.*
-
----
-
-## What Makes This Different from a Regular Expense Tracker?
-
-Most expense tracker apps share the same fundamental flaw: **they depend entirely on you**. You have to remember to open the app, type in the amount, pick a category, and save — every single time. Miss a few days and your data is already inaccurate.
-
-**ExpenseTracker solves this with SMS intelligence.**
-
-In India (and many other countries), every bank transaction — whether you swipe a card, send a UPI payment, or receive a salary — triggers an SMS from your bank. This app intercepts those messages, parses them in the background, and queues them for your review. You only need to open the app to confirm or dismiss — not to enter data.
-
-| Regular Expense Tracker                   | ExpenseTracker                                        |
-|-------------------------------------------|-------------------------------------------------------|
-| You must manually enter every transaction | SMS from your bank triggers automatic detection       |
-| App must be open to log spending          | Works completely in the background, even when closed  |
-| Easy to forget and fall behind            | Missed notifications wait in the Notifications screen |
-| No connection to real bank events         | Parsed directly from actual bank/UPI messages         |
-| Transactions logged when you remember     | Transactions logged the moment they happen            |
-| Manual category assignment every time     | Category auto-inferred from merchant/description      |
-| Silent when you're not using it           | Inline Add/Dismiss right from the system notification |
+A production-grade Android expense tracker built with Jetpack Compose, Firebase, and Gemini AI. SpendSense automatically detects bank transactions from SMS messages, lets you confirm or reject them, and keeps your financial data synced across devices in real time.
 
 ---
 
 ## Screenshots
 
-> Add your screenshots here after building. Suggested captures: Dashboard with balance banner, Analytics with charts, Notifications screen with pending items, and a system notification with Add/Dismiss buttons.
+|         Home Dashboard         |                  Transactions                  |             Add Transaction              |
+|:------------------------------:|:----------------------------------------------:|:----------------------------------------:|
+| ![Home](screenshots/home.jpeg) | ![Transactions](screenshots/transactions.jpeg) | ![Add](screenshots/add_transaction.jpeg) |
 
-|                  Dashboard                  |                  Analytics                  |                    Notifications                    |
-|:-------------------------------------------:|:-------------------------------------------:|:---------------------------------------------------:|
-| ![Dashboard](https://github.com/user-attachments/assets/7ce7ff33-5536-4293-8f26-bd0e85373826) | ![Analytics](https://github.com/user-attachments/assets/8fd42b41-d9b6-4c48-8840-40ce885b1162) | ![Notifications](https://github.com/user-attachments/assets/418d9ad2-306d-45b8-9094-c8abc8cc99a7) |
+|        Goals & Challenges        |                Insights                |                  Notifications                   |
+|:--------------------------------:|:--------------------------------------:|:------------------------------------------------:|
+| ![Goals](screenshots/goals.jpeg) | ![Insights](screenshots/insights.jpeg) | ![Notifications](screenshots/notifications.jpeg) |
+
 
 ---
 
-## Features at a Glance
+## Features
 
-### Dashboard
-- Green gradient balance banner showing total net balance
-- Income and Expense summary cards with totals
-- Recent transactions list (last 10), each tagged with an SMS icon if auto-detected
-- Floating Action Button for manual transaction entry with category picker
+### Core Finance
+- **Dashboard** — current balance, monthly income vs expense, savings rate progress bar, weekly bar chart, top spending categories, and active goal/challenge mini-cards
+- **Transaction Tracking** — add, edit, and delete income and expense entries; filter by type, category, and date range; full-text search; delete/edit; transactions grouped by date with daily totals
+- **Export to CSV** — download all transactions as a CSV file directly from the app
+- **10 Categories** — Food, Transport, Shopping, Entertainment, Health, Bills, Education, Salary, Freelance, Other — each with a distinct colour and vector icon
 
-### Analytics
-- Weekly spending bar chart — daily expense for the last 7 days
-- Monthly Income vs Expense grouped bar chart — last 6 months
-- Category breakdown with percentage-based linear progress bars and color coding for the top 5 expense categories
+### Goals & Challenges
+- **Savings Goals** — create goals with a target amount, optional deadline, custom icon, and colour; track progress with animated progress bars; goals move to a "Completed" section automatically
+- **Spending Challenges** — set a per-category spending limit for a chosen duration (7–90 days); status labels (On Track / Getting Close / Limit Breached) replace misleading streak counters
 
-### Notifications
-- Lists every SMS-detected transaction across its full lifecycle
-- Tab filter: All / Pending / Added / Dismissed
-- Pending count badge on the bottom navigation tab icon
-- Each card shows bank name, amount (green for credit, red for debit), description, raw SMS preview, and timestamp
-- Add and Dismiss action buttons directly on each pending card
-- Unactioned notifications persist until you explicitly decide — nothing is silently dropped
+### SMS Auto-Detection with AI
+- **BroadcastReceiver** — `SmsReceiver` intercepts incoming SMS messages in the background (even when the app is closed) and performs a fast local keyword/regex pre-filter via `SmsParser` to discard OTPs, promotions, and non-financial messages before any network call is made
+- **WorkManager pipeline** — if the SMS looks financial, `SmsProcessingWorker` is enqueued with a `CONNECTED` network constraint; WorkManager waits for internet if needed and retries automatically on failure
+- **Gemini AI parsing** — the worker calls Firebase AI with a tightly constrained prompt that returns only JSON; the AI extracts amount, transaction type, merchant name, bank name, and category
+- **Actionable notification** — a system notification with **Add** and **Dismiss** action buttons is shown immediately after the AI responds; tapping Dismiss marks the entry as reviewed without creating a transaction
+- **In-app review screen** — all pending SMS detections appear in the Notifications screen with the original SMS, parsed details, and Save/Reject options
 
-### Background SMS Engine
-- Reads incoming bank/UPI SMS even when the app is completely closed
-- Parses amount, transaction type, bank name, and merchant description automatically
-- Shows a system notification with inline Add / Dismiss buttons — you can classify a transaction without ever opening the app
-- Survives device reboot — the SMS listener re-activates automatically
-- Deduplication guard prevents the same SMS from creating multiple entries
-
----
-
-## How It Works — The Full Technical Flow
-
-### The problem with other apps
-
-Most apps require the app to be in the foreground to log a transaction. Some better ones use background Workers, but they still require manual data entry. This app takes a fundamentally different approach: it hooks into the event that already exists — the bank SMS — and processes it as the source of truth.
-
-### The complete flow
-
-```
-Bank sends SMS
-        │
-        ▼
-SmsReceiver  ← always-active BroadcastReceiver registered in AndroidManifest
-        │
-        │  Extracts full SMS body from SmsMessage[]
-        │  Starts SmsProcessingService via startForegroundService()
-        ▼
-SmsProcessingService  ← ForegroundService (survives background restrictions)
-        │
-        ├─ Step 1: Deduplication check against sms_notifications table
-        │          (same smsBody? → skip entirely)
-        │
-        ├─ Step 2: SmsParser.parse(smsBody)
-        │          ├─ Financial keyword gate (drops OTPs, promotions instantly)
-        │          ├─ Amount regex extraction (3 patterns tried in order)
-        │          ├─ Credit/Debit keyword scoring
-        │          ├─ Bank identification (12 banks/UPI platforms)
-        │          └─ Merchant description extraction
-        │
-        ├─ Step 3: SmsNotification saved to Room DB with status = PENDING
-        │
-        ├─ Step 4: System notification posted
-        │          Title: "Debited ₹1,500.00"
-        │          Body: "Debited at Swiggy via HDFC"
-        │          Actions: [Add]  [Dismiss]
-        │
-        └─ stopSelf()  ← service cleans up immediately
+### Authentication
+- **Email + Password** sign-in and registration with inline validation and user-friendly Firebase error messages
+- **Forgot Password** — sends a Firebase reset link
+- **Biometric lock** — optional fingerprint on app open (user sets this in Profile settings)
 
 
-User interacts:
-        │
-        ├─ [Taps Add on system notification]
-        │        │
-        │        ▼
-        │  NotificationActionReceiver (ACTION_CONFIRM)
-        │        │
-        │        ▼
-        │  ProcessSmsNotificationUseCase.confirmTransaction()
-        │        ├─ Creates Transaction record in Room
-        │        └─ Updates SmsNotification status → ADDED
-        │
-        ├─ [Taps Dismiss on system notification]
-        │        │
-        │        ▼
-        │  NotificationActionReceiver (ACTION_DISMISS)
-        │        │
-        │        ▼
-        │  ProcessSmsNotificationUseCase.dismissTransaction()
-        │        └─ Updates SmsNotification status → DISMISSED
-        │
-        └─ [Ignores / misses the notification]
-                 │
-                 ▼
-         Notification remains in Notifications screen
-         Status stays PENDING
-         Badge count on nav tab increments
-         User can act on it any time later
-```
+### Cloud Sync & Offline First
+- **Offline first** — all writes go to Firestore directly; the Firestore SDK queues them locally with persistent disk cache when offline and uploads automatically on reconnect; no custom sync queue is needed
+- **Real-time listeners** — `DataSyncManager` registers Firestore `addSnapshotListener` on login for all four collections (transactions, goals, challenges, profile); every change from any device arrives in Room within seconds
+- **Room as local cache** — all UI reads come from Room Flows; screens never block on network; Room's SQL capabilities (aggregations, date filtering, full-text search) are used for fast local queries that Firestore's SDK alone cannot serve efficiently
+- **Listener lifecycle** — listeners are started on login and stopped on logout so no stale data from a previous user ever appears
 
-### What SmsParser actually does
-
-The parser (`data/sms/SmsParser.kt`) is a pure Kotlin object with zero Android dependencies. It can be unit-tested on a JVM with no emulator needed.
-
-**Step 1 — Financial gate**
-
-Before doing anything else, the parser checks whether the message is even financial. It looks for any of these keywords (case-insensitive):
-
-- Credit signals: `credited`, `credit`, `received`, `deposited`, `added`, `refund`, `salary`, `cashback`, `reward`, `transferred to your account`
-- Debit signals: `debited`, `debit`, `spent`, `paid`, `payment`, `purchase`, `withdrawn`, `transferred from`, `charged`, `deducted`
-- General financial: `transaction`, `account`, `balance`, `upi`, `neft`, `imps`, `rtgs`
-
-Non-financial messages (OTPs, delivery alerts, promotions) are dropped here — no database write, no notification.
-
-**Step 2 — Amount extraction**
-
-Three regex patterns are tried in priority order:
-
-```kotlin
-// Pattern 1: Rs./INR/₹ before the number  →  Rs. 1,250.00
-Pattern.compile("(?i)(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)")
-
-// Pattern 2: Number before Rs./INR/₹  →  1250 INR
-Pattern.compile("(?i)([\\d,]+(?:\\.\\d{1,2})?)\\s*(?:rs\\.?|inr|₹)")
-
-// Pattern 3: Contextual phrase  →  amount of Rs. 500
-Pattern.compile("(?i)(?:amount of|for)\\s+(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)")
-```
-
-**Step 3 — Credit vs Debit scoring**
-
-Rather than relying on a single keyword match, the parser counts how many credit-indicating vs debit-indicating keywords appear in the full SMS and picks the winner. This handles edge cases like: `"Your refund of Rs. 200 has been debited and credited back to your account"`.
-
-**Step 4 — Merchant extraction**
-
-A secondary regex scans for contextual merchant patterns:
-
-```kotlin
-Pattern.compile("(?i)(?:at|to|from|by)\\s+([A-Z][\\w\\s]{2,20}?)(?:\\s+on|\\s+for|\\s+via|\\.|,|$)")
-```
-
-This extracts strings like `Swiggy`, `Amazon Pay`, `HDFC Credit Card` from sentences like `"Paid at Swiggy on 23-Mar"`.
-
-### Why a ForegroundService?
-
-Android 8.0 (API 26) introduced strict background execution limits. A regular `Service` would be killed within seconds of the app going to the background. A `ForegroundService` is allowed to run as long as needed — it posts a low-priority "Processing SMS" notification briefly while it works, then calls `stopSelf()` to clean up. This is the battery-safe, OS-compliant approach. The service runs for approximately 100–300ms per SMS.
-
-### Why BootReceiver?
-
-When a device restarts, runtime-registered receivers are lost. Since `SmsReceiver` is declared in `AndroidManifest.xml`, it auto-registers after every reboot. The `BootReceiver` catches `BOOT_COMPLETED` and `LOCKED_BOOT_COMPLETED` for any additional startup initialization and to satisfy the Android requirement that apps explicitly declare they need post-boot behavior.
-
-### The notification inbox model
-
-Every parsed SMS creates a `SmsNotification` record that moves through three states:
-
-```
-PENDING ──[User taps Add]──→ ADDED      (Transaction record also created)
-PENDING ──[User taps Dismiss]──→ DISMISSED
-PENDING ──[User ignores]──→ stays PENDING  (visible in Notifications screen with badge)
-```
-
-The badge count on the navigation bar is a live `StateFlow` collecting only `PENDING` count from Room. It updates in real-time the moment a notification is processed.
+### UI & Design
+- **Material 3** design system with a custom dark-first colour palette — deep navy backgrounds, teal-green primary accent, coral-red for expenses, amber for warnings
+- **Sora** display font (geometric, financial feel) paired with **DM Sans** for body text
+- **Light and Dark mode** — full `lightColorScheme` / `darkColorScheme` switching driven by a toggle in Profile; status bar tint adapts automatically
+- **Animated splash screen** — logo spring-in, app name slide-up, tagline fade-in, pulsing background rings, all using Compose `Animatable` and `spring()` specs; fades out before navigating
+- **Screen transitions** — bottom nav items animate in/out with `slideInVertically + fadeIn` / `slideOutVertically + fadeOut`
+- **Empty states** — every list has a contextual empty state with an icon, title, and action button
+- **Shimmer loading** — animated gradient shimmer placeholders appear while data loads, preventing layout shifts
 
 ---
 
 ## Architecture
 
-This project follows **MVVM + Clean Architecture** with strict three-layer separation enforced through interfaces and dependency inversion.
+SpendSense follows **Clean Architecture** with a strict three-layer separation:
 
-```
-┌────────────────────────────────────────────────────────────┐
-│                     Presentation Layer                      │
-│                                                             │
-│   Compose Screens  ──observe──  ViewModels  ──emit──        │
-│                                StateFlow<UiState>           │
-│                                                             │
-│   DashboardScreen    AnalyticsScreen    NotificationsScreen │
-└──────────────────────────┬─────────────────────────────────┘
-                           │  inject via Hilt
-                           │  depend on interfaces only
-┌──────────────────────────▼─────────────────────────────────┐
-│                      Domain Layer                           │
-│            (zero Android framework dependencies)            │
-│                                                             │
-│   Use Cases:                                                │
-│   GetDashboardSummaryUseCase   GetAnalyticsUseCase          │
-│   AddTransactionUseCase        ProcessSmsNotificationUseCase│
-│   GetPendingNotificationsUseCase                            │
-│                                                             │
-│   Repository Interfaces:                                    │
-│   TransactionRepository   SmsNotificationRepository        │
-│                                                             │
-│   Models:                                                   │
-│   Transaction  SmsNotification  DashboardSummary  etc.      │
-└──────────────────────────┬─────────────────────────────────┘
-                           │  implemented by
-┌──────────────────────────▼─────────────────────────────────┐
-│                       Data Layer                            │
-│                                                             │
-│   TransactionRepositoryImpl   SmsNotificationRepositoryImpl │
-│   TransactionDao              SmsNotificationDao            │
-│   TransactionEntity           SmsNotificationEntity         │
-│   ExpenseDatabase (Room)      SmsParser                     │
-└────────────────────────────────────────────────────────────┘
-```
 
-### Key design decisions
+### State Management
 
-**Domain layer purity** — The `domain/` package imports nothing from `android.*` or any third-party library. Every use case is a plain Kotlin class that can be tested in isolation with a mock repository. This is the most important architectural boundary in the project.
+Each screen has exactly one `UiState` data class owned by a `@HiltViewModel`. State flows downward via `StateFlow` collected with `collectAsState()`. Events flow upward via lambda callbacks — screens never call ViewModel methods directly on state objects.
 
-**StateFlow over LiveData** — ViewModels expose `StateFlow<UiState>`, collected in Compose screens using `collectAsStateWithLifecycle()`. This respects the Compose lifecycle, prevents leaks, and gives screens a single source of truth.
+A deliberate adapter layer in `AppNavigation.kt` maps domain-layer state (`HomeUiState`, `GoalsUiState`, etc.) to UI-layer state (`HomeScreenState`, `GoalsScreenState`, etc.). This means screens have no knowledge of domain types and ViewModels have no knowledge of Compose.
 
-**Repository pattern with interfaces** — Screens and ViewModels never touch Room directly. The data layer is swappable — you could replace Room with a REST API or a different database without changing a single line of business logic.
+### Separation of Concerns
 
-**Hilt everywhere** — `@HiltViewModel`, `@AndroidEntryPoint`, `@Singleton`, `@Binds` — no manual object graph construction anywhere in the codebase.
+| Layer                      | Knows about                 | Does not know about              |
+|----------------------------|-----------------------------|----------------------------------|
+| Domain models              | Pure Kotlin only            | Android, Room, Compose, Firebase |
+| Repository interfaces      | Domain models               | Room entities, Firestore maps    |
+| Repository implementations | Room, Firestore             | Compose, ViewModels              |
+| ViewModels                 | Domain models, repositories | Compose, UI state classes        |
+| Screens                    | UI state classes            | ViewModels, domain models        |
 
 ---
 
 ## Tech Stack
 
-| Technology            | Version    | Role                                    |
-|-----------------------|------------|-----------------------------------------|
-| Kotlin                | 2.2.10     | Primary language                        |
-| Jetpack Compose BOM   | 2026.03.00 | Declarative UI framework                |
-| Material 3            | via BOM    | Design system, green color scheme       |
-| Hilt                  | 2.59.2     | Dependency injection                    |
-| KSP                   | 2.3.2      | Annotation processor (Hilt + Room)      |
-| Room                  | 2.6.1      | Local SQLite ORM                        |
-| Navigation Compose    | 2.9.7      | Declarative screen navigation           |
-| Lifecycle + ViewModel | 2.10.0     | State management, lifecycle-aware flows |
-| Kotlinx Coroutines    | 1.10.2     | Async operations and Flow               |
-| WorkManager           | 2.11.1     | Available for scheduled/periodic tasks  |
-| DataStore Preferences | 1.2.1      | Key-value preferences                   |
-| Android Gradle Plugin | 9.1.0      | Build toolchain                         |
+| Category             | Library                        |
+|----------------------|--------------------------------|
+| UI                   | Jetpack Compose + Material 3   |
+| Navigation           | Navigation Compose             |
+| Dependency Injection | Hilt                           |
+| Local Database       | Room                           |
+| Remote Database      | Firebase Firestore             |
+| Authentication       | Firebase Auth + Google Sign-In |
+| AI / LLM             | Firebase AI (Gemini 2.0 Flash) |
+| Background Work      | WorkManager + Hilt Work        |
+| Network              | Retrofit 2 + Gson              |
+| Preferences          | DataStore Preferences          |
+| Splash Screen        | AndroidX Core SplashScreen     |
+| Coroutines           | Kotlin Coroutines              |
+| Language             | Kotlin                         |
+| Min SDK              | Android 8.0 (API 26)           |
+| Target SDK           | Android 15 (API 35)            |
 
 ---
 
-## Permissions Explained
+## Project Setup
 
-| Permission                                            | Type                  | Purpose                                                             |
-|-------------------------------------------------------|-----------------------|---------------------------------------------------------------------|
-| `READ_SMS` + `RECEIVE_SMS`                            | Runtime               | Core SMS detection — without these the app is a manual tracker only |
-| `POST_NOTIFICATIONS`                                  | Runtime (Android 13+) | Show transaction alert notifications with Add/Dismiss actions       |
-| `RECEIVE_BOOT_COMPLETED`                              | Install-time          | Keep SMS listener alive after device restart                        |
-| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC` | Install-time          | Required to start `SmsProcessingService` from background            |
-| `WAKE_LOCK`                                           | Install-time          | Prevent CPU from sleeping during the brief SMS processing window    |
-| `VIBRATE`                                             | Install-time          | Vibrate on high-priority transaction notification                   |
+### Prerequisites
 
-The app degrades gracefully — without SMS permissions it works as a standard manual expense tracker. The Notifications screen shows a permission prompt but the Dashboard, Analytics, and manual Add flow are fully functional.
+- Android Studio Hedgehog (2023.1.1) or newer
+- JDK 17
+- A Firebase project with **Authentication**, **Firestore**, and **Firebase AI** enabled
 
+### 1. Clone the repository
 
----
-
-## Supported SMS Formats
-
-The parser handles **Indian bank and UPI SMS formats**. Supported institutions:
-
-| Bank / Platform      | Detected from SMS text   |
-|----------------------|--------------------------|
-| State Bank of India  | `sbi`, `state bank`      |
-| HDFC Bank            | `hdfc`                   |
-| ICICI Bank           | `icici`                  |
-| Axis Bank            | `axis bank`, `axisbank`  |
-| Kotak Mahindra       | `kotak`                  |
-| Yes Bank             | `yes bank`, `yesbank`    |
-| Punjab National Bank | `pnb`, `punjab national` |
-| Bank of Baroda       | `bob`, `bank of baroda`  |
-| Paytm                | `paytm`                  |
-| PhonePe              | `phonepe`                |
-| Google Pay           | `gpay`, `google pay`     |
-| BHIM                 | `bhim`                   |
-
-**Examples of messages the parser handles:**
-
-```
-Dear Customer, Rs.1,500.00 has been debited from your A/c XXXX1234
-on 23-Mar-2025 to VPA merchant@upi. Avl Bal:Rs.45,200.50 -HDFC Bank
-
-INR 5000.00 credited to your SBI account XX9876 on 23/03/2025 by NEFT.
-Ref No 123456789.
-
-Your a/c XXXX1234 is credited with INR 25,000.00 on 23-Mar by salary
-transfer from EMPLOYER. Avl bal: INR 67,430.00
-
-Rs 299 debited from Kotak Bank A/c XX5678 for Amazon Pay on 23-Mar-25.
+```bash
+git clone https://github.com/Ritex12in/ExpenseTracker
+cd ExpenseTracker
 ```
 
-To add support for more banks or formats, edit `BANK_PATTERNS` and `AMOUNT_PATTERNS` in `SmsParser.kt`.
+### 2. Add `google-services.json`
 
----
+This file is intentionally excluded from version control (listed in `.gitignore`) because it contains project-specific Firebase credentials.
 
-## Database Schema
+1. Open [Firebase Console](https://console.firebase.google.com)
+2. Select your project (or create a new one)
+3. Go to **Project Settings → Your apps → Android app**
+4. Download `google-services.json`
+5. Place it at `app/google-services.json`
 
-**`transactions`** — user's confirmed financial records
+### 3. Enable Firebase services
 
-| Column        | Type       | Notes                             |
-|---------------|------------|-----------------------------------|
-| `id`          | INTEGER PK | Auto-generated                    |
-| `amount`      | REAL       | Always positive                   |
-| `type`        | TEXT       | `CREDIT` or `DEBIT`               |
-| `description` | TEXT       |                                   |
-| `category`    | TEXT       | Food, Transport, Shopping, etc.   |
-| `date`        | INTEGER    | Unix timestamp via TypeConverter  |
-| `bankName`    | TEXT       | Empty for manual entries          |
-| `smsId`       | TEXT       | Reserved for future deduplication |
-| `isFromSms`   | INTEGER    | `1` if auto-detected from SMS     |
+In the Firebase Console, enable the following for your project:
 
-**`sms_notifications`** — the staging queue for SMS-detected transactions
+**Authentication**
+- Go to **Authentication → Sign-in method**
+- Enable **Email/Password**
 
-| Column              | Type               | Notes                                   |
-|---------------------|--------------------|-----------------------------------------|
-| `id`                | INTEGER PK         | Auto-generated                          |
-| `smsBody`           | TEXT               | Raw SMS — shown in card, used for dedup |
-| `parsedAmount`      | REAL               |                                         |
-| `parsedType`        | TEXT               | `CREDIT` or `DEBIT`                     |
-| `parsedDescription` | TEXT               | Auto-generated from SMS context         |
-| `parsedBankName`    | TEXT               |                                         |
-| `receivedAt`        | INTEGER            | Unix timestamp                          |
-| `status`            | TEXT               | `PENDING`, `ADDED`, or `DISMISSED`      |
-| `transactionId`     | INTEGER (nullable) | Set when status → `ADDED`               |
+**Firestore**
+- Go to **Firestore Database → Create database**
+- Choose **Start in production mode**
+- Select a region close to your users
+- Add the following security rules:
 
----
-
-## Extending the App
-
-The layered architecture makes additions surgical — each change touches exactly one layer.
-
-**Add a new bank or UPI platform:**
-```kotlin
-// SmsParser.kt → BANK_PATTERNS
-"Federal Bank" to listOf("federal bank", "fedbank"),
-"IDFC First" to listOf("idfc"),
 ```
-
-**Add a new expense category:**
-```kotlin
-// UseCases.kt → ProcessSmsNotificationUseCase.inferCategory()
-lower.contains("gym") || lower.contains("fitness") -> "Fitness"
-lower.contains("netflix") || lower.contains("spotify") -> "Subscriptions"
-```
-
-**Add budget / spending limits:**
-Add a `Budget` entity → `BudgetRepository` interface → `BudgetRepositoryImpl` → `CheckBudgetUseCase` — the Dashboard ViewModel calls it, the screen shows an alert. The domain layer for existing features is untouched.
-
-**Enable dark mode:**
-`DarkColorScheme` is already defined in `Theme.kt`. In `MainActivity`, pass `isSystemInDarkTheme()` or a DataStore-backed toggle to `ExpenseTrackerTheme(darkTheme = ...)`.
-
-**Export transactions to CSV:**
-```kotlin
-class ExportTransactionsUseCase @Inject constructor(
-    private val repository: TransactionRepository
-) {
-    suspend operator fun invoke(stream: OutputStream) {
-        stream.bufferedWriter().use { writer ->
-            writer.write("Date,Amount,Type,Description,Category\n")
-            repository.getAllTransactions().first().forEach { txn ->
-                writer.write("${txn.date},${txn.amount},${txn.type},${txn.description},${txn.category}\n")
-            }
-        }
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+  }
 }
 ```
 
-**Add cloud sync:**
-Implement `RemoteTransactionDataSource`, bind it in a new Hilt module, call it from `TransactionRepositoryImpl` — the domain layer and all ViewModels remain completely unchanged.
+**Firebase AI (Gemini)**
+- Go to **Build → Firebase AI Logic**
+- Enable the Gemini API for your project
+- No additional configuration is needed; the app uses `Firebase.ai(backend = GenerativeBackend.googleAI())`
 
 ---
 
-## Known Limitations
+## Assumptions
 
-- **Physical device required** — Android emulators do not support receiving real SMS broadcasts.
-- **Heuristic parsing** — unusual or new bank SMS formats may not parse correctly. The raw `smsBody` is always stored so you can review what was received in the Notifications screen.
-- **Local data only** — uninstalling the app will erase all data. No cloud backup is included.
-- **India-focused** — currency symbol and amount format are hardcoded to INR (₹). Multi-currency requires parser changes.
-- **No recurring transactions** — automated detection of subscription/EMI patterns is not yet implemented.
-
----
-
-## Contributing
-
-Contributions are welcome. If your bank's SMS is not being detected, please open an issue with a **sanitized** (no real account numbers or personal details) example message and the expected parse output.
-
-For code contributions:
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/your-feature`
-3. Keep new features in the correct layer — business logic through use cases, not directly in ViewModels
-4. Open a pull request with a description of what changes and why
+- **INR as the base currency** — all transaction amounts are stored and sent to Firestore in Indian Rupees.
+- **Single user per device session** — the app is designed for personal use; the data isolation is enforced at the Firestore security rules level using the authenticated user's UID.
+- **SMS permissions are optional** — the app works fully without `RECEIVE_SMS` and `READ_SMS` permissions; those features are simply inactive. The user is asked at startup.
+- **Gemini AI availability** — the SMS AI parsing requires an internet connection when the WorkManager job runs. If the AI call fails, WorkManager retries with exponential backoff (30 s, 60 s, 120 s). If it continues to fail, the SMS notification is dropped silently; no broken state is persisted.
+- **Android 8.0 minimum** — `java.time.*` APIs are used throughout without desugaring; this requires API 26+.
 
 ---
 
-## Privacy
+## Key Design Decisions
 
-This app processes all SMS messages **entirely on-device**. No transaction data, SMS content, amounts, bank names, or any other personal or financial information is transmitted to any server, third party, or analytics service. The Room database lives exclusively in the app's private sandbox storage on your device and is never exported or shared.
+**Why Firestore for writes and Room for reads?**
+Firestore's offline persistence handles the hard parts of offline-first sync automatically — write queuing, retry, conflict resolution. Room handles the parts Firestore's SDK does poorly — SQL aggregations, date-range filters, full-text search, and reactive Flows without network cost. Together they give the best of both worlds.
 
----
+**Why WorkManager for SMS processing instead of doing it in the receiver?**
+`BroadcastReceiver.onReceive()` has a strict time budget and is unreliable for work that needs network access. WorkManager survives process death, respects battery optimization, and retries automatically. The receiver stays under 5 ms of work; the worker does everything else.
 
-## License
+**Why a local pre-filter before calling Gemini?**
+The keyword/regex filter in `SmsParser.looksFinancial()` rejects OTPs, delivery notifications, and promotional messages before they ever reach the AI. This saves Firebase AI quota, reduces latency, and prevents unnecessary background work on every received SMS.
 
-```
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-```
+**Why adapter functions in AppNavigation instead of sharing state classes?**
+Screens depend on UI state classes (`HomeScreenState`) and ViewModels depend on domain models (`Transaction`, `SavingsGoal`). Keeping them separate means screens can be previewed in isolation with fake state, ViewModels can be unit-tested without Compose, and domain models stay free of any Android dependency.

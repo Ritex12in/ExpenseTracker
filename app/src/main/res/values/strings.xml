@@ -1,14 +1,13 @@
 <resources>
-    <string name="app_name">Expense Tracker</string>
-    <string name="tab_dashboard">Dashboard</string>
-    <string name="tab_analytics">Analytics</string>
-    <string name="tab_notifications">Notifications</string>
-    <string name="add_transaction">Add Transaction</string>
-    <string name="total_balance">Total Balance</string>
-    <string name="income">Income</string>
-    <string name="expense">Expense</string>
-    <string name="recent_transactions">Recent Transactions</string>
-    <string name="no_transactions">No transactions yet</string>
-    <string name="sms_permission_rationale">SMS permission is needed to automatically detect and track your transactions from bank messages.</string>
-    <string name="notification_permission_rationale">Notification permission is needed to alert you about new transactions detected from SMS.</string>
+    <string name="app_name">SpendSense</string>
+
+    <!-- Notification channel strings -->
+    <string name="sms_channel_name">Transaction Alerts</string>
+    <string name="sms_channel_desc">Alerts for SMS-detected financial transactions</string>
+
+    <!-- Permission rationale strings -->
+    <string name="sms_permission_title">Allow SMS Access</string>
+    <string name="sms_permission_body">SpendSense reads your bank SMS messages to automatically detect transactions. Your messages are processed on-device and never stored in plain text.</string>
+    <string name="notification_permission_title">Allow Notifications</string>
+    <string name="notification_permission_body">SpendSense will alert you when a new transaction is detected from your SMS, so you can confirm or reject it.</string>
 </resources>
